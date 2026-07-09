@@ -8,7 +8,7 @@ from datetime import datetime
 # ───────────────────────────────────────────────────────────────
 # ⚠️  PASTE API KEY TOMTOM (opsional — cuma buat layer traffic)
 # ───────────────────────────────────────────────────────────────
-TOMTOM_API_KEY = "4UTsmlsMZBCq09JTOx8khbGnVfJqKRp2"
+TOMTOM_API_KEY = "PASTE DISINI UNTUK API"
 
 BANTARGEBANG = {"nama": "TPST Bantargebang", "lat": -6.3527, "lng": 107.0023}
 
