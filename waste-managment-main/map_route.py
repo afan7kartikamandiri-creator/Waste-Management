@@ -4,11 +4,15 @@ import requests
 import json
 import math
 from datetime import datetime
+import datetime as dt
+import event_store as ES
+import datetime as dt
+import event_store as ES
 
 # ───────────────────────────────────────────────────────────────
 # ⚠️  PASTE API KEY TOMTOM (opsional — cuma buat layer traffic)
 # ───────────────────────────────────────────────────────────────
-TOMTOM_API_KEY = "PASTE DISINI UNTUK API"
+TOMTOM_API_KEY = "PASTE_API_KEY_LU_DI_SINI"
 
 BANTARGEBANG = {"nama": "TPST Bantargebang", "lat": -6.3527, "lng": 107.0023}
 
@@ -289,102 +293,93 @@ with tab_armada:
         st.info("Pilih minimal 1 wilayah di ⚙️ Pengaturan.")
 
 # ═══════════════════════════════════════════════════════════════
-# TAB 2 — PETA EVENT (prediksi + alokasi multi-pool)
-# ═══════════════════════════════════════════════════════════════
 with tab_event:
-    st.caption("Cari lokasi event → prediksi volume sampah & kebutuhan truk → alokasi otomatis dari pool terdekat → rute + jarak + estimasi waktu.")
+    st.caption("Pilih tanggal \u2192 lihat event terjadwal hari itu \u2192 generate rute & alokasi truk otomatis.")
 
-    st.subheader("1️⃣ Cari Lokasi Event")
-    ec1, ec2 = st.columns([5, 1])
-    qe = ec1.text_input("Lokasi event", placeholder="🔍 cth: JIExpo Kemayoran, GBK, Monas", label_visibility="collapsed")
-    if ec2.button("Cari", use_container_width=True, type="primary", key="cari_event"):
-        if qe:
-            h = geocode(qe)
-            if h:
-                st.session_state.ev_hasil = h
-                st.session_state.pop("ev_rute", None)
-            else:
-                st.warning("Lokasi tidak ditemukan / server sibuk.")
-        else:
-            st.info("Ketik dulu nama lokasi event.")
+    events_all = ES.load_events()
+    tgl_tersedia = ES.all_dates()
 
-    if st.session_state.get("ev_hasil"):
-        opsi = {x["display_name"]: (float(x["lat"]), float(x["lon"])) for x in st.session_state.ev_hasil}
-        pil = st.selectbox("Pilih lokasi tepat:", list(opsi.keys()))
-        ev_ll = opsi[pil]
-        ev_nama = pil.split(",")[0]
+    st.subheader("1\ufe0f\u20e3 Pilih Tanggal Event")
+    tc1, tc2 = st.columns([2, 3])
+    default_tgl = dt.date.fromisoformat(tgl_tersedia[0]) if tgl_tersedia else dt.date.today()
+    tgl = tc1.date_input("Tanggal", value=default_tgl, key="ev_tanggal")
+    tgl_str = tgl.strftime("%Y-%m-%d")
+    if tgl_tersedia:
+        tc2.caption("Tanggal yang ada event: " + ", ".join(tgl_tersedia))
 
-        st.subheader("2️⃣ Prediksi Sampah & Kebutuhan Truk")
-        p1, p2, p3 = st.columns(3)
-        pengunjung = p1.number_input("Estimasi pengunjung", 100, 1000000, 50000, 1000)
-        kg_orang = p2.slider("Sampah per pengunjung (kg)", 0.1, 1.5, 0.4, 0.1,
-                             help="Rata-rata timbulan sampah per orang di event")
-        cuaca = p3.selectbox("Cuaca", ["Cerah", "Hujan"])
-        kap_truk = 8.0
-        faktor = 1.3 if cuaca == "Hujan" else 1.0
-        volume_ton = pengunjung * kg_orang * faktor / 1000.0
-        truk_butuh = math.ceil(volume_ton / kap_truk)
+    events_hari = ES.events_by_date(tgl_str)
 
-        v1, v2, v3 = st.columns(3)
-        v1.metric("🗑️ Estimasi Sampah", f"{volume_ton:.1f} ton")
-        v2.metric("🚛 Truk Dibutuhkan", f"{truk_butuh} unit", help="@ 8 ton/truk")
-        v3.metric("🌤️ Faktor Cuaca", f"x{faktor}")
+    if not events_hari:
+        st.info("Tidak ada event terjadwal pada **" + tgl_str + "**. Tambah event dari halaman Event Simulator (tab Simulasi Lonjakan Event \u2192 tombol Simpan ke Jadwal).")
+    else:
+        st.success("Ada **" + str(len(events_hari)) + " event** pada " + tgl_str + ":")
 
-        if st.button("🗺️ Generate Rute & Alokasi Truk", type="primary", use_container_width=True, key="gen_event"):
-            alok, kurang = alokasi_pool(ev_ll, truk_butuh)
-            # rute tiap pool -> event, + event -> bantargebang
+        opsi = {}
+        for e in events_hari:
+            key = e["jam"] + " \u2014 " + e["nama"] + " @ " + e.get("lokasi", "-") + " (" + format(e["pengunjung"], ",") + " org)"
+            opsi[key] = e
+        pilih = st.selectbox("Pilih event untuk di-track:", list(opsi.keys()))
+        ev = opsi[pilih]
+
+        st.subheader("2\ufe0f\u20e3 Detail & Prediksi Event")
+        d1, d2, d3, d4 = st.columns(4)
+        d1.metric("Waktu", ev["tanggal"] + "  " + ev["jam"])
+        d2.metric("Pengunjung", format(ev["pengunjung"], ","))
+        d3.metric("Prediksi Sampah", "{:.1f} ton".format(ev["volume_ton"]))
+        d4.metric("Truk Dibutuhkan", str(ev["truk"]) + " unit")
+        st.caption("Lokasi: **" + ev.get("lokasi", "-") + "** (" + ev.get("wilayah", "-") + ") \u00b7 Sumber: " + ev.get("sumber", "-"))
+
+        if st.button("Generate Rute & Track Event", type="primary", use_container_width=True, key="track_event"):
+            ev_ll = (ev["lat"], ev["lng"])
+            alok, kurang = alokasi_pool(ev_ll, ev["truk"])
             routes = []
             for a in alok:
                 p = a["pool"]
                 res, _ = osrm_route([(p["lat"], p["lng"]), ev_ll])
                 if res:
-                    routes.append({"coords": res["coords"], "color": p["warna"],
-                                   "label": f"{p['nama']} → {ev_nama}", "km": res["km"], "min": res["min"]})
+                    routes.append({"coords": res["coords"], "color": p["warna"], "km": res["km"], "min": res["min"]})
             resbg, _ = osrm_route([ev_ll, (BANTARGEBANG["lat"], BANTARGEBANG["lng"])])
             bg_leg = {"coords": resbg["coords"], "km": resbg["km"], "min": resbg["min"]} if resbg else None
-            st.session_state.ev_rute = {
-                "ev_ll": ev_ll, "ev_nama": ev_nama, "alok": alok, "kurang": kurang,
-                "routes": routes, "bg_leg": bg_leg, "truk_butuh": truk_butuh, "volume": volume_ton,
-            }
+            st.session_state.ev_track = {"ev": ev, "alok": alok, "kurang": kurang, "routes": routes, "bg_leg": bg_leg}
 
-    # ── Hasil event
-    if st.session_state.get("ev_rute"):
-        er = st.session_state.ev_rute
-        st.subheader("3️⃣ Alokasi Armada & Rute")
+    if st.session_state.get("ev_track"):
+        tr = st.session_state.ev_track
+        ev = tr["ev"]
+        st.subheader("3\ufe0f\u20e3 Alokasi Armada & Rute Track")
 
-        if er["kurang"] > 0:
-            st.error(f"⚠️ Total truk semua pool tidak cukup! Kekurangan **{er['kurang']} unit**. Perlu tambahan armada / bantuan luar kota.")
+        if tr["kurang"] > 0:
+            st.error("Truk semua pool tidak cukup! Kekurangan **" + str(tr["kurang"]) + " unit** \u2014 perlu tambahan armada.")
         else:
-            st.success(f"✅ Kebutuhan **{er['truk_butuh']} truk** terpenuhi dari **{len(er['alok'])} pool** terdekat.")
+            st.success("Kebutuhan **" + str(ev["truk"]) + " truk** terpenuhi dari **" + str(len(tr["alok"])) + " pool** terdekat.")
 
-        # tabel alokasi
-        st.markdown("**Pool yang dikerahkan (urut dari terdekat):**")
-        for i, a in enumerate(er["alok"]):
-            st.markdown(f"- **{i+1}. {a['pool']['nama']}** — kerahkan **{a['truk']} truk** "
-                        f"(dari {a['pool']['truk_ready']} siap) · ±{a['jarak']:.1f} km ke lokasi event")
+        st.markdown("**Pool yang dikerahkan (urut dari terdekat ke lokasi event):**")
+        for i, a in enumerate(tr["alok"]):
+            st.markdown("- **" + str(i + 1) + ". " + a["pool"]["nama"] + "** \u2014 kerahkan **" + str(a["truk"]) +
+                        " truk** (dari " + str(a["pool"]["truk_ready"]) + " siap) \u00b7 \u00b1" +
+                        "{:.1f}".format(a["jarak"]) + " km ke event")
 
-        # total jarak & waktu (pool terjauh yang dipakai + leg ke bantargebang, sebagai estimasi)
-        if er["routes"]:
-            maxleg = max(er["routes"], key=lambda r: r["km"])
-            total_km = maxleg["km"] + (er["bg_leg"]["km"] if er["bg_leg"] else 0)
-            total_min = maxleg["min"] + (er["bg_leg"]["min"] if er["bg_leg"] else 0)
+        if tr["routes"]:
+            maxleg = max(tr["routes"], key=lambda r: r["km"])
+            total_km = maxleg["km"] + (tr["bg_leg"]["km"] if tr["bg_leg"] else 0)
+            total_min = maxleg["min"] + (tr["bg_leg"]["min"] if tr["bg_leg"] else 0)
             t1, t2, t3 = st.columns(3)
-            t1.metric("📏 Jarak Terjauh (Pool→Event→BG)", f"{total_km:.1f} km")
-            t2.metric("⏱️ Estimasi Waktu Tempuh", fmt_waktu(total_min))
-            t3.metric("🅿️ Pool Dikerahkan", f"{len(er['alok'])}")
+            t1.metric("Jarak (Pool->Event->BG)", "{:.1f} km".format(total_km))
+            t2.metric("Estimasi Waktu", fmt_waktu(total_min))
+            t3.metric("Pool Dikerahkan", str(len(tr["alok"])))
 
-        # ── PETA EVENT
-        markers = [{"lat": er["ev_ll"][0], "lng": er["ev_ll"][1], "emoji": "🎪", "popup": f"<b>🎪 {er['ev_nama']}</b><br>Lokasi Event<br>{er['volume']:.1f} ton · {er['truk_butuh']} truk"}]
-        for a in er["alok"]:
+        markers = [{"lat": ev["lat"], "lng": ev["lng"], "emoji": "\U0001f3aa",
+                    "popup": "<b>" + ev["nama"] + "</b><br>" + ev["tanggal"] + " " + ev["jam"] + "<br>" +
+                             format(ev["pengunjung"], ",") + " pengunjung<br>" +
+                             "{:.1f}".format(ev["volume_ton"]) + " ton \u00b7 " + str(ev["truk"]) + " truk"}]
+        for a in tr["alok"]:
             p = a["pool"]
-            markers.append({"lat": p["lat"], "lng": p["lng"], "emoji": "🅿️",
-                            "popup": f"<b>🅿️ {p['nama']}</b><br>Kerahkan <b>{a['truk']} truk</b>"})
-        markers.append({"lat": BANTARGEBANG["lat"], "lng": BANTARGEBANG["lng"], "emoji": "🚩", "popup": "<b>🚩 TPST Bantargebang</b>"})
+            markers.append({"lat": p["lat"], "lng": p["lng"], "emoji": "\U0001f17f\ufe0f",
+                            "popup": "<b>" + p["nama"] + "</b><br>Kerahkan <b>" + str(a["truk"]) + " truk</b>"})
+        markers.append({"lat": BANTARGEBANG["lat"], "lng": BANTARGEBANG["lng"], "emoji": "\U0001f6a9", "popup": "<b>TPST Bantargebang</b>"})
 
-        ev_routes = [{"coords": r["coords"], "color": r["color"]} for r in er["routes"]]
-        if er["bg_leg"]:
-            ev_routes.append({"coords": er["bg_leg"]["coords"], "color": "#374151"})
-
+        ev_routes = [{"coords": r["coords"], "color": r["color"]} for r in tr["routes"]]
+        if tr["bg_leg"]:
+            ev_routes.append({"coords": tr["bg_leg"]["coords"], "color": "#374151"})
         ev_payload = {"routes": ev_routes, "markers": markers, "tomtom": TOMTOM_API_KEY if api_key_valid else ""}
 
         EVENT_HTML = """
@@ -406,11 +401,8 @@ with tab_event:
         </script>
         """
         components.html(EVENT_HTML.replace("__PAYLOAD__", json.dumps(ev_payload)), height=540, scrolling=False)
-        st.caption(f"Garis warna = rute tiap pool ke event · garis abu = event → Bantargebang · digenerate {datetime.now().strftime('%H:%M:%S')}")
+        st.caption("Garis warna = rute tiap pool -> event \u00b7 garis abu = event -> Bantargebang")
 
-        if st.button("🔄 Reset Event", key="reset_event"):
-            for k in ["ev_hasil", "ev_rute"]:
-                st.session_state.pop(k, None)
+        if st.button("Reset Track", key="reset_track"):
+            st.session_state.pop("ev_track", None)
             st.rerun()
-    elif not st.session_state.get("ev_hasil"):
-        st.info("👆 Mulai dengan cari lokasi event di atas.")

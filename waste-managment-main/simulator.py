@@ -5,6 +5,7 @@ import subprocess
 import pandas as pd
 import plotly.express as px  # Ditambahkan untuk membuat diagram
 from Model.src.inference import predict_waste_volume
+import event_store as ES
 
 st.header("🎛️ Proactive Scenario Simulator")
 st.markdown("Pilih mode simulasi: Prediksi rutinitas harian kota atau mitigasi lonjakan akibat acara besar.")
@@ -310,6 +311,7 @@ with tab_event:
         weather_e = st.selectbox("Cuaca Saat Event", ["Cerah", "Berawan", "Hujan", "Hujan Lebat"], key="wea_e")
         
     with col3_e:
+        jam_e = st.time_input("Jam Event", datetime.time(9, 0), key="jam_e")
         temp_e = st.slider("Suhu Udara (°C)", 24.0, 36.0, 32.0, key="temp_e")
         rain_e = st.number_input("Curah Hujan (mm)", 0.0, 150.0, 0.0, key="rain_e")
 
@@ -325,3 +327,35 @@ with tab_event:
         hasil_e = predict_waste_volume(input_event, model_type=selected_model)
         # Mengirimkan mode "event" dan base input untuk diagram perbandingan
         tampilkan_hasil_ui(hasil_e['predicted_volume_tons'], date_e, hasil_e['is_anomaly_input'], selected_model, "event", input_event)
+
+        # Simpan hasil prediksi ke session biar bisa disimpan ke Jadwal Event
+        vol_pred = hasil_e['predicted_volume_tons']
+        st.session_state.event_prediksi = {
+            "tanggal": date_e.strftime("%Y-%m-%d"),
+            "jam": jam_e.strftime("%H:%M"),
+            "nama": nama_event.strip(),
+            "lokasi": nama_event.strip() + " (" + kota_e + ")",
+            "lat": ES.WILAYAH_CENTROID.get(kota_e, (-6.2, 106.8))[0],
+            "lng": ES.WILAYAH_CENTROID.get(kota_e, (-6.2, 106.8))[1],
+            "pengunjung": int(visitors_e),
+            "wilayah": kota_e,
+            "volume_ton": round(float(vol_pred), 1),
+            "truk": math.ceil(float(vol_pred) / 8.0),
+            "sumber": "simulator",
+        }
+
+    # ── Simpan ke Jadwal Event (nyambung ke halaman Peta Event)
+    if st.session_state.get("event_prediksi"):
+        ep = st.session_state.event_prediksi
+        st.divider()
+        st.markdown("#### 📅 Simpan ke Jadwal Event")
+        st.caption(f"Event **{ep['nama']}** — {ep['tanggal']} {ep['jam']} · {ep['wilayah']} · "
+                   f"{ep['pengunjung']:,} pengunjung · prediksi {ep['volume_ton']} ton / {ep['truk']} truk")
+        if st.button("💾 Simpan Event Ini ke Jadwal", key="save_event"):
+            ok = ES.save_event(dict(ep))
+            if ok:
+                st.success(f"✅ Event '{ep['nama']}' tersimpan! Buka halaman **Rute Armada → tab Peta Event**, "
+                           f"pilih tanggal **{ep['tanggal']}**, event-nya bakal muncul.")
+                st.session_state.pop("event_prediksi", None)
+            else:
+                st.error("Gagal menyimpan event.")
