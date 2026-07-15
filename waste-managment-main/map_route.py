@@ -3,6 +3,7 @@ import streamlit.components.v1 as components
 import requests
 import json
 import math
+import pandas as pd
 from datetime import datetime
 import datetime as dt
 import event_store as ES
@@ -12,7 +13,7 @@ import event_store as ES
 # ───────────────────────────────────────────────────────────────
 # ⚠️  PASTE API KEY TOMTOM (opsional — cuma buat layer traffic)
 # ───────────────────────────────────────────────────────────────
-TOMTOM_API_KEY = "PASTE_API_KEY_LU_DI_SINI"
+TOMTOM_API_KEY = "API PASTE SINI"
 
 BANTARGEBANG = {"nama": "TPST Bantargebang", "lat": -6.3527, "lng": 107.0023}
 
@@ -169,7 +170,7 @@ with tab_armada:
         with cset1:
             wilayah_pilih = st.multiselect("Tampilkan Wilayah:", list(RUTE_DATA.keys()), default=list(RUTE_DATA.keys()))
             truk_animasi = st.toggle("🚛 Animasi Truk Berjalan", value=True)
-            kecepatan = st.slider("Kecepatan Truk", 1, 10, 5)
+            kecepatan = 5  # kecepatan truk (fixed, slider dihapus)
         with cset2:
             if truk_animasi and wilayah_pilih:
                 wilayah_truk = st.multiselect("Truk jalan di wilayah:", wilayah_pilih, default=wilayah_pilih)
@@ -181,9 +182,6 @@ with tab_armada:
                 traffic_opacity = st.slider("Opacity Traffic", 0.1, 1.0, 0.7, 0.1)
             else:
                 tampil_traffic, traffic_opacity = False, 0.7
-
-    if not api_key_valid:
-        st.info("ℹ️ Rute jalan asli pakai OSRM (gratis). API Key TomTom cuma buat layer traffic.")
 
     # ambil rute pergi + pulang
     rute_koordinat, rute_pulang, rute_error = {}, {}, {}
@@ -289,6 +287,39 @@ with tab_armada:
                 st.caption(f"🔎 Alasan: `{ce}`")
         if truk_animasi and wilayah_truk:
             st.info(f"🚛 Truk di: **{', '.join(wilayah_truk)}**. Pergi lewat TPS → Bantargebang, pulang langsung ke Pool.")
+
+        # ── DETAIL RUTE PER WILAYAH ──
+        st.divider()
+        st.subheader("📋 Detail Rute per Wilayah")
+        det_cols = st.columns(2)
+        for i, w in enumerate(wilayah_pilih):
+            data_w = RUTE_DATA[w]
+            with det_cols[i % 2]:
+                with st.expander(f"{w}", expanded=False):
+                    st.caption(f"🕐 {data_w['jam_operasi']}")
+                    st.caption(f"🚛 {data_w['jenis_truk']}")
+                    st.markdown("---")
+                    for j, t in enumerate(data_w["urutan"]):
+                        st.markdown(f"**#{j+1}** {t['tipe']} — {t['nama']}")
+                        st.caption(t["keterangan"])
+
+        # ── TABEL RUTE LENGKAP ──
+        st.divider()
+        st.subheader("📊 Tabel Rute Lengkap")
+        rows = []
+        for w in wilayah_pilih:
+            for j, t in enumerate(RUTE_DATA[w]["urutan"]):
+                rows.append({
+                    "Wilayah": w,
+                    "Urutan": j + 1,
+                    "Tipe": t["tipe"],
+                    "Nama Titik": t["nama"],
+                    "Jam Operasi": RUTE_DATA[w]["jam_operasi"],
+                    "Jenis Truk": RUTE_DATA[w]["jenis_truk"],
+                    "Detail": t["keterangan"],
+                })
+        if rows:
+            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
     else:
         st.info("Pilih minimal 1 wilayah di ⚙️ Pengaturan.")
 
